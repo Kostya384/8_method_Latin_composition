@@ -1,0 +1,292 @@
+import tkinter as tk
+from tkinter import messagebox
+import math
+
+
+class LatinCompositionApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Поиск контуров орграфа: Метод латинской композиции")
+        self.root.geometry("1050x650")
+
+        # Данные графа
+        self.nodes = {}  # id: (x, y, tag)
+        self.edges = []  # [(from_node, to_node, line_tag)]
+        self.node_counter = 1
+        self.selected_node = None
+        self.found_cycles = []  # Список найденных уникальных контуров
+
+        # Режимы мыши: "vertex" или "edge"
+        self.mode = tk.StringVar(value="vertex")
+
+        self.create_widgets()
+
+    def create_widgets(self):
+        # --- Левая панель управления ---
+        control_panel = tk.Frame(self.root, width=280, bg="#f0f0f0", bd=2, relief=tk.SUNKEN)
+        control_panel.pack(side=tk.LEFT, fill=tk.Y, padx=5, pady=5)
+        control_panel.pack_propagate(False)
+
+        tk.Label(control_panel, text="Режим рисования:", font=("Arial", 11, "bold"), bg="#f0f0f0").pack(anchor=tk.W,
+                                                                                                        padx=5, pady=5)
+
+        tk.Radiobutton(control_panel, text="Добавить Вершину (Клик на холсте)", variable=self.mode, value="vertex",
+                       bg="#f0f0f0", font=("Arial", 10)).pack(anchor=tk.W, padx=15)
+        tk.Radiobutton(control_panel, text="Добавить Дугу (Клик Старт -> Клик Конец)", variable=self.mode, value="edge",
+                       bg="#f0f0f0", font=("Arial", 10)).pack(anchor=tk.W, padx=15)
+
+        btn_calc = tk.Button(control_panel, text="Рассчитать контуры", font=("Arial", 10, "bold"), bg="#4CAF50",
+                             fg="white", command=self.calculate_cycles)
+        btn_calc.pack(fill=tk.X, padx=10, pady=20)
+
+        btn_clear = tk.Button(control_panel, text="Очистить граф", font=("Arial", 10), bg="#f44336", fg="white",
+                              command=self.clear_graph)
+        btn_clear.pack(fill=tk.X, padx=10, pady=5)
+
+        # Информационная зона в панели
+        self.lbl_count = tk.Label(control_panel, text="Найдено контуров: 0", font=("Arial", 11, "bold"), bg="#f0f0f0",
+                                  fg="#333")
+        self.lbl_count.pack(anchor=tk.W, padx=5, pady=15)
+
+        tk.Label(control_panel, text="Список контуров:", font=("Arial", 10, "bold"), bg="#f0f0f0").pack(anchor=tk.W,
+                                                                                                        padx=5)
+
+        # Список для вывода контуров с прокруткой
+        list_frame = tk.Frame(control_panel)
+        list_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+
+        scrollbar = tk.Scrollbar(list_frame)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        self.cycle_listbox = tk.Listbox(list_frame, yscrollcommand=scrollbar.set, font=("Arial", 10))
+        self.cycle_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.config(command=self.cycle_listbox.yview)
+
+        # Привязка клика по контуру для его подсветки
+        self.cycle_listbox.bind('<<ListboxSelect>>', self.on_cycle_select)
+
+        # --- Правая часть (Холст для рисования графа) ---
+        self.canvas = tk.Canvas(self.root, bg="white", bd=2, relief=tk.SUNKEN)
+        self.canvas.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=5, pady=5)
+
+        self.canvas.bind("<Button-1>", self.on_canvas_click)
+
+    # --- Обработка интерфейса рисования ---
+    def on_canvas_click(self, event):
+        if self.mode.get() == "vertex":
+            # Проверяем расстояние между вершинами
+            for n_id, (nx, ny, _) in self.nodes.items():
+                if math.hypot(event.x - nx, event.y - ny) < 40:
+                    return
+
+            # Отрисовка круга вершины
+            r = 18
+            node_tag = f"node_{self.node_counter}"
+            text_tag = f"text_{self.node_counter}"
+
+            self.canvas.create_oval(event.x - r, event.y - r, event.x + r, event.y + r, fill="#E0E0E0", outline="black",
+                                    width=2, tags=node_tag)
+            self.canvas.create_text(event.x, event.y, text=str(self.node_counter), font=("Arial", 10, "bold"),
+                                    tags=text_tag)
+
+            # Сохраняем в словарь кортеж из трех элементов, где последний - это тег КРУГА
+            self.nodes[self.node_counter] = (event.x, event.y, node_tag)
+            self.node_counter += 1
+
+        elif self.mode.get() == "edge":
+            clicked_node = None
+            for n_id, (nx, ny, node_tag) in self.nodes.items():
+                if math.hypot(event.x - nx, event.y - ny) <= 20:
+                    clicked_node = n_id
+                    break
+
+            if clicked_node is not None:
+                if self.selected_node is None:
+                    # Выбрана начальная вершина дуги
+                    self.selected_node = clicked_node
+                    self.canvas.itemconfig(self.nodes[clicked_node][2], fill="#BBDEFB")
+                else:
+                    # Выбрана конечная вершина дуги
+                    from_n = self.selected_node
+                    to_n = clicked_node
+                    self.selected_node = None
+                    self.canvas.itemconfig(self.nodes[from_n][2], fill="#E0E0E0")
+
+                    if from_n == to_n:
+                        messagebox.showwarning("Предупреждение", "Петли не поддерживаются классическим методом.")
+                        return
+
+                    if any(e[0] == from_n and e[1] == to_n for e in self.edges):
+                        return
+
+                    self.draw_arrow(from_n, to_n)
+
+    def draw_arrow(self, from_n, to_n, color="black", width=2):
+        x1, y1, _ = self.nodes[from_n]
+        x2, y2, _ = self.nodes[to_n]
+
+        angle = math.atan2(y2 - y1, x2 - x1)
+        r = 18
+
+        sx = x1 + r * math.cos(angle)
+        sy = y1 + r * math.sin(angle)
+        ex = x2 - r * math.cos(angle)
+        ey = y2 - r * math.sin(angle)
+
+        has_reverse = any(e[0] == to_n and e[1] == from_n for e in self.edges)
+
+        if has_reverse:
+            mx = (sx + ex) / 2 + 25 * math.sin(angle)
+            my = (sy + ey) / 2 - 25 * math.cos(angle)
+            line_tag = self.canvas.create_line(sx, sy, mx, my, ex, ey, arrow=tk.LAST, fill=color, width=width,
+                                               smooth=True)
+        else:
+            line_tag = self.canvas.create_line(sx, sy, ex, ey, arrow=tk.LAST, fill=color, width=width)
+
+        self.edges.append((from_n, to_n, line_tag))
+
+        # --- ИСПРАВЛЕНИЕ СЛОЕВ ---
+        # 1. Поднимаем круги обеих вершин выше стрелки
+        self.canvas.tag_raise(self.nodes[from_n][2])
+        self.canvas.tag_raise(self.nodes[to_n][2])
+
+        # 2. Поднимаем текст с цифрами на самый верхний слой (поверх кругов)
+        self.canvas.tag_raise(f"text_{from_n}")
+        self.canvas.tag_raise(f"text_{to_n}")
+
+    def clear_graph(self):
+        self.canvas.delete("all")
+        self.nodes.clear()
+        self.edges.clear()
+        self.node_counter = 1
+        self.selected_node = None
+        self.found_cycles.clear()
+        self.cycle_listbox.delete(0, tk.END)
+        self.lbl_count.config(text="Найдено контуров: 0")
+
+    # --- РЕАЛИЗАЦИЯ МЕТОДА ЛАТИНСКОЙ КОМПОЗИЦИИ ---
+    def calculate_cycles(self):
+        self.cycle_listbox.delete(0, tk.END)
+        self.found_cycles = []
+
+        if not self.nodes:
+            self.lbl_count.config(text="Найдено контуров: 0")
+            return
+
+        node_ids = list(self.nodes.keys())
+        n = max(node_ids) if node_ids else 0
+
+        # Вспомогательная функция для вывода матрицы в консоль
+        def print_latin_matrix(matrix, degree):
+            print(f"\n--- Латинская матрица L^{degree} ---")
+            header = "     " + " ".join(f"{j:<20}" for j in node_ids)
+            print(header)
+            print("-" * len(header))
+
+            for i in node_ids:
+                row_str = f"{i:<4} | "
+                for j in node_ids:
+                    paths = matrix[i][j]
+                    if not paths:
+                        cell = "0"
+                    else:
+                        cell = ", ".join("-".join(map(str, p)) for p in paths)
+                    row_str += f"{cell:<20}"
+                print(row_str)
+            print("-" * len(header))
+
+        # Инициализация L1 путями длины 1 (кортежи)
+        L1 = [[[] for _ in range(n + 1)] for _ in range(n + 1)]
+        for from_n, to_n, _ in self.edges:
+            L1[from_n][to_n].append((from_n, to_n))
+
+        # Выводим первую матрицу L^1
+        print_latin_matrix(L1, 1)
+
+        current_L = L1
+
+        # Шаги по длинам путей от 2 до N
+        for m in range(2, len(node_ids) + 1):
+            next_L = [[[] for _ in range(n + 1)] for _ in range(n + 1)]
+
+            for i in node_ids:
+                for j in node_ids:
+                    paths_found = []
+                    for k in node_ids:
+                        paths_A = current_L[i][k]
+                        paths_B = L1[k][j]
+
+                        if not paths_A or not paths_B:
+                            continue
+
+                        for pA in paths_A:
+                            for pB in paths_B:
+                                next_vertex = pB[1]  # конечная вершина ребра B
+
+                                if i == j:  # Проверка на диагонали (Замыкание контура)
+                                    if next_vertex == i:
+                                        # Проверяем уникальность вершин внутри пути pA
+                                        if len(set(pA)) == len(pA):
+                                            paths_found.append(pA + (next_vertex,))
+                                else:  # Вне диагонали (Простые пути)
+                                    if next_vertex not in pA:
+                                        paths_found.append(pA + (next_vertex,))
+
+                    # Безопасное удаление дубликатов путей в ячейке
+                    next_L[i][j] = list(set(paths_found))
+
+            # Выводим текущую матрицу L^m в консоль
+            print_latin_matrix(next_L, m)
+
+            # Сбор уникальных циклов с главной диагонали
+            for i in node_ids:
+                for cycle in next_L[i][i]:
+                    vertices = list(cycle[:-1])
+                    min_val = min(vertices)
+                    min_idx = vertices.index(min_val)
+                    normalized = tuple(vertices[min_idx:] + vertices[:min_idx])
+
+                    if normalized not in self.found_cycles:
+                        self.found_cycles.append(normalized)
+
+            current_L = next_L
+
+        # Вывод результатов в графическое окно (интерфейс)
+        self.lbl_count.config(text=f"Найдено контуров: {len(self.found_cycles)}")
+        for idx, cycle in enumerate(self.found_cycles):
+            cycle_str = " -> ".join(map(str, cycle)) + f" -> {cycle[0]}"
+            self.cycle_listbox.insert(tk.END, f"{idx + 1}. [{cycle_str}]")
+
+    # --- Подсветка выбранного контура ---
+    def on_cycle_select(self, event):
+        # Сброс цветов
+        for n_id, (_, _, tag) in self.nodes.items():
+            self.canvas.itemconfig(tag, fill="#E0E0E0", width=2)
+        for e in self.edges:
+            self.canvas.itemconfig(e[2], fill="black", width=2)
+
+        selection = self.cycle_listbox.curselection()
+
+        if not selection:
+            return
+
+        idx = selection[0]
+        cycle = self.found_cycles[idx]
+
+        # Подсветка вершин контура
+        for node_id in cycle:
+            if node_id in self.nodes:
+                self.canvas.itemconfig(self.nodes[node_id][2], fill="#FFD700", width=3)
+
+        # Подсветка рёбер контура
+        cycle_edges = list(zip(cycle, cycle[1:])) + [(cycle[-1], cycle[0])]
+        for from_n, to_n in cycle_edges:
+            for e in self.edges:
+                if e[0] == from_n and e[1] == to_n:
+                    self.canvas.itemconfig(e[2], fill="#d32f2f", width=4)
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = LatinCompositionApp(root)
+    root.mainloop()
